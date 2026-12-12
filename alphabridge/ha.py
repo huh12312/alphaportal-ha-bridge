@@ -86,7 +86,10 @@ class HomeAssistant:
             log.warning("Lost MQTT broker connection (%s); retrying", reason_code)
 
     def _on_message(self, client, userdata, msg):
-        # HA announces "online" on <prefix>/status when it (re)starts.
+        # HA announces "online" on <prefix>/status when it (re)starts. The
+        # retained copy we get on subscribing is old news, not a restart.
+        if msg.retain:
+            return
         if msg.topic.endswith("/status") and msg.payload == b"online":
             log.info("Home Assistant restarted; re-announcing entities")
             self.announce_all()

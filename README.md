@@ -84,7 +84,7 @@ Then:
 ```bash
 docker compose pull
 docker compose run --rm busroute seed     # one time - see "Signing in" below
-docker compose run --rm busroute check    # shows today's runs; optional
+docker compose run --rm busroute check    # today's runs (add `monday` etc. for another day)
 docker compose up -d
 docker compose logs -f busroute
 ```

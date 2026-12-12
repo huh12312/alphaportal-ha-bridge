@@ -3,6 +3,7 @@
   python -m alphabridge run     # the service (default)
   python -m alphabridge seed    # store a refresh token from a browser sign-in
   python -m alphabridge check   # one-off: sign-in status, today's runs, bus position
+  python -m alphabridge check monday   # ...or the runs for another weekday
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import json
 import logging
 import signal
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .api import AlphaPortal
 from .config import Config
@@ -57,7 +58,20 @@ def cmd_seed(cfg: Config) -> int:
     return 0
 
 
-def cmd_check(cfg: Config) -> int:
+DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+
+def _day(arg: str | None, now: datetime) -> datetime | None:
+    """`monday`/`mon` -> the next such day (today if it matches)."""
+    if not arg:
+        return now
+    matches = [i for i, d in enumerate(DAYS) if d.startswith(arg.lower()[:3])]
+    if not matches:
+        return None
+    return now + timedelta(days=(matches[0] - now.weekday()) % 7)
+
+
+def cmd_check(cfg: Config, day_arg: str | None = None) -> int:
     session = Session(cfg.session_file, cfg.api_base)
     if not session.seeded:
         print("No sign-in saved yet. Run the seed command first.")
@@ -69,18 +83,23 @@ def cmd_check(cfg: Config) -> int:
         pre = cfg.pre_roll if cfg.pre_roll is not None else pre
         post = cfg.post_roll if cfg.post_roll is not None else post
         now = datetime.now(cfg.tz)
+        day = _day(day_arg, now)
+        if day is None:
+            print(f"Unknown day {day_arg!r}; use e.g. monday")
+            return 2
         print(f"Sign-in OK, good until {session.refresh_expires.astimezone(cfg.tz):%Y-%m-%d %H:%M}")
         print(f"Tracking window: {pre // 60} min before to {post // 60} min after each run")
         for n, student in enumerate(api.students(), 1):
             data = api.student(student["studentId"])
-            runs = runs_for_day(data, js_weekday(now))
-            print(f"Student {n}: {len(runs)} run(s) today")
+            runs = runs_for_day(data, js_weekday(day))
+            when = "today" if day.date() == now.date() else f"on {day:%A %b %-d}"
+            print(f"Student {n}: {len(runs)} run(s) {when}")
             for r in runs:
                 start, end = r.window(pre, post)
                 print(f"  {r.label}: bus {r.vehicle_name}, stop {r.stop.name!r} at "
                       f"{at_seconds(now, r.stop.time):%H:%M}; tracked "
                       f"{at_seconds(now, start):%H:%M}-{at_seconds(now, end):%H:%M}")
-            run = active_run(runs, seconds_of_day(now), pre, post)
+            run = active_run(runs, seconds_of_day(now), pre, post) if day == now else None
             if run:
                 print(f"  Now: {json.dumps(api.location(student['studentId'], run.shift))}")
     except (SessionDead, Transient) as err:
@@ -107,7 +126,9 @@ def main(argv: list[str]) -> int:
     logging.getLogger("paho").setLevel(logging.WARNING)
     cmd = argv[1] if len(argv) > 1 else "run"
     cfg = Config.from_env()
-    commands = {"run": cmd_run, "seed": cmd_seed, "check": cmd_check}
+    if cmd == "check":
+        return cmd_check(cfg, argv[2] if len(argv) > 2 else None)
+    commands = {"run": cmd_run, "seed": cmd_seed}
     if cmd not in commands:
         print(__doc__)
         return 2

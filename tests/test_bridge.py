@@ -339,6 +339,34 @@ class BridgeTests(Base):
         self.assertEqual(mq.published["busroute/session/problem"], "OFF", "network != sign-in")
 
 
+class CheckDayTests(unittest.TestCase):
+    def test_day_names(self):
+        from alphabridge.__main__ import _day
+        sat = datetime(2026, 12, 12, 15, 0, tzinfo=TZ)
+        self.assertEqual(_day(None, sat), sat)
+        self.assertEqual(_day("monday", sat).date().isoformat(), "2026-12-14")
+        self.assertEqual(_day("Mon", sat).date().isoformat(), "2026-12-14")
+        self.assertEqual(_day("sat", sat).date(), sat.date())
+        self.assertIsNone(_day("someday", sat))
+
+
+class RetainedStatusTests(unittest.TestCase):
+    def test_retained_online_is_not_a_restart(self):
+        os.environ.update({"STATE_DIR": "/tmp"})
+        ha = HomeAssistant(Config.from_env(), client=FakeMQTT())
+        ha.ensure_slot(0)
+        ha.client.log.clear()
+
+        class Msg:
+            topic, payload = "homeassistant/status", b"online"
+        Msg.retain = True
+        ha._on_message(None, None, Msg)
+        self.assertEqual(ha.client.log, [])
+        Msg.retain = False
+        ha._on_message(None, None, Msg)
+        self.assertTrue(any(t.endswith("/config") for t, _ in ha.client.log))
+
+
 class VendorParseTests(unittest.TestCase):
     def test_payloads(self):
         self.assertEqual(parse_payload(b'{"lat": 35.1, "lng": -80.2, "speed": 12.5}'),
