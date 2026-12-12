@@ -1,0 +1,20 @@
+# Dashboard card: Edit dashboard -> + Add card -> Manual, then paste this.
+type: vertical-stack
+cards:
+  - type: map
+    entities:
+      - entity: device_tracker.school_bus
+      - entity: zone.home
+    hours_to_show: 3          # draws the bus's trail for the last 3 hours
+    default_zoom: 13
+    aspect_ratio: "4:3"
+  - type: entities
+    entities:
+      - entity: sensor.school_bus_status
+      - entity: sensor.school_bus_distance_to_stop
+      - entity: sensor.school_bus_scheduled_stop_time
+        format: time
+      - entity: sensor.school_bus_last_position
+        format: relative
+      - entity: sensor.school_bus_speed
+      - entity: binary_sensor.alphaportal_bridge_sign_in

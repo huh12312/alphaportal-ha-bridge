@@ -1,0 +1,15 @@
+# Adds a throwaway Home Assistant (US units, like a US install) to the e2e
+# stack. Used by ha_check.sh.
+services:
+  homeassistant:
+    image: homeassistant/home-assistant:stable
+    environment:
+      - TZ=America/New_York
+    ports:
+      - "127.0.0.1:18123:8123"
+    networks: [MQTT_network]
+    volumes:
+      - haconfig:/config
+
+volumes:
+  haconfig:

@@ -1,0 +1,40 @@
+# AlphaPortal school bus -> MQTT -> Home Assistant, using the Docker Hub image.
+#
+#   cp .env.example .env    # then fill it in
+#   docker compose pull
+#   docker compose run --rm busroute seed     # one time: paste a refresh token
+#   docker compose up -d
+#
+# To build locally instead, add -f docker-compose.build.yml (see README).
+
+services:
+  busroute:
+    image: masterhuh/alphaportal-ha-bridge:latest
+    restart: always
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      - TZ=${TZ:-America/New_York}
+      - MQTT_HOST=${MQTT_HOST:-mqtt}
+      - MQTT_PORT=${MQTT_PORT:-1883}
+      - MQTT_USER=${MQTT_USER:-}
+      - MQTT_PASS=${MQTT_PASS:-}
+      - BUS_NAME=${BUS_NAME:-School bus}
+      - VENDOR_MQTT=${VENDOR_MQTT:-true}
+    volumes:
+      - busroute-data:/data
+    networks:
+      - mqtt
+
+networks:
+  # The existing Docker network your MQTT broker is on (`docker network ls`).
+  # If the broker isn't in Docker, delete both `networks:` sections and set
+  # MQTT_HOST to its IP address.
+  mqtt:
+    name: ${MQTT_NETWORK:-MQTT_network}
+    external: true
+
+volumes:
+  busroute-data:

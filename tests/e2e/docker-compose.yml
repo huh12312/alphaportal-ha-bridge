@@ -1,0 +1,43 @@
+# End-to-end test: real image + real Mosquitto (password auth, like the
+# server) + the mock AlphaPortal API. Run via tests/e2e/run.sh.
+name: busroute-e2e
+
+services:
+  mqtt:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./passwd:/mosquitto/config/passwd:ro
+    networks: [MQTT_network]
+
+  alphaapi:
+    image: python:3.13-slim
+    command: ["python", "-I", "/tests/mock_api.py", "--port", "8080", "--seed-file", "/seed/token"]
+    volumes:
+      - ..:/tests:ro
+      - seed:/seed
+    networks: [MQTT_network]
+
+  busroute:
+    build: ../..
+    image: busroute-ha-bridge:e2e
+    depends_on: [mqtt, alphaapi]
+    environment:
+      - TZ=America/New_York
+      - ALPHA_API_BASE=http://alphaapi:8080/
+      - MQTT_HOST=mqtt
+      - MQTT_USER=e2e
+      - MQTT_PASS=e2e-pass
+      - VENDOR_MQTT=false
+    volumes:
+      - data:/data
+      - seed:/seed:ro
+    networks: [MQTT_network]
+
+networks:
+  MQTT_network:
+    name: busroute-e2e-mqtt
+
+volumes:
+  data:
+  seed:

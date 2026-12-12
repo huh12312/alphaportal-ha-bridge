@@ -1,0 +1,50 @@
+# Example automations. Paste into automations.yaml, or create each one in
+# Settings -> Automations -> Create -> Edit in YAML.
+#
+# Replace notify.mobile_app_YOUR_PHONE with your phone's notify service
+# (Developer tools -> Actions, search "mobile_app").
+#
+# Distances are in your Home Assistant unit system: if HA is set to US
+# customary units, sensor.school_bus_distance_to_stop reads in miles.
+
+- alias: "School bus - approaching the stop"
+  description: "Heads-up when the bus gets within range of the student's stop."
+  mode: single
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.school_bus_distance_to_stop
+      below: 1          # miles (or km if HA uses metric)
+  conditions:
+    - condition: state
+      entity_id: binary_sensor.school_bus_tracking
+      state: "on"
+  actions:
+    - action: notify.mobile_app_YOUR_PHONE
+      data:
+        title: "🚌 Bus is close"
+        message: >-
+          {{ state_attr('sensor.school_bus_scheduled_stop_time', 'shift') }} bus
+          {{ state_attr('device_tracker.school_bus', 'vehicle') }} is
+          {{ states('sensor.school_bus_distance_to_stop') | float(0) | round(1) }}
+          {{ state_attr('sensor.school_bus_distance_to_stop', 'unit_of_measurement') }}
+          from the stop (scheduled
+          {{ as_timestamp(states('sensor.school_bus_scheduled_stop_time')) | timestamp_custom('%-I:%M %p') }}).
+        data:
+          tag: school-bus           # replaces the previous notification
+          url: /lovelace/0          # tap to open your dashboard
+
+- alias: "School bus - AlphaPortal sign-in needs renewing"
+  description: "The bridge can't refresh its AlphaPortal session; re-run the seed command."
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.alphaportal_bridge_sign_in
+      to: "on"
+      for: "00:05:00"
+  actions:
+    - action: notify.mobile_app_YOUR_PHONE
+      data:
+        title: "Bus tracking stopped"
+        message: >-
+          AlphaPortal sign-in expired: {{ state_attr('binary_sensor.alphaportal_bridge_sign_in', 'detail') }}.
+          On the server run: docker compose run --rm busroute seed

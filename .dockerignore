@@ -1,0 +1,7 @@
+tests
+homeassistant
+*.md
+.env*
+.git
+.github
+__pycache__
