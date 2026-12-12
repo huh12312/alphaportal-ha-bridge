@@ -47,4 +47,4 @@
         title: "Bus tracking stopped"
         message: >-
           AlphaPortal sign-in expired: {{ state_attr('binary_sensor.alphaportal_bridge_sign_in', 'detail') }}.
-          On the server run: docker compose run --rm busroute seed
+          On the server run: docker compose run --rm --no-deps busroute seed
