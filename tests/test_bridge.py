@@ -316,6 +316,14 @@ class BridgeTests(Base):
         self.assertTrue(mq.json("busroute/school_bus/attributes")["stale"])
         self.assertIn("No signal from AM bus", mq.published["busroute/school_bus/status"])
 
+    def test_poll_published_right_after_host_boot(self):
+        """monotonic() counts from boot; a fresh host must not look like a recent live fix."""
+        from unittest import mock
+        bridge, mq = self.make()
+        with mock.patch("alphabridge.bridge.time.monotonic", return_value=5.0):
+            bridge.step()
+        self.assertEqual(mq.json("busroute/school_bus/attributes")["source"], "poll")
+
     def test_live_fix_preferred_over_poll(self):
         bridge, mq = self.make()
         bridge.step()

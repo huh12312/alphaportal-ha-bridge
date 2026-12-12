@@ -40,7 +40,7 @@ class Slot:
     active: Run | None = None
     vehicle_id: int | None = None
     vehicle_name: str | None = None
-    last_live: float = 0.0
+    last_live: float | None = None      # monotonic time of last live-feed fix
     run_sig: tuple | None = None
 
 
@@ -185,7 +185,8 @@ class Bridge:
             return False
 
         loc = self.api.location(slot.student_id, run.shift)
-        live_recent = time.monotonic() - slot.last_live < LIVE_PREFERRED_FOR
+        live_recent = (slot.last_live is not None
+                       and time.monotonic() - slot.last_live < LIVE_PREFERRED_FOR)
         lat = _num((loc or {}).get("lat"))
         lon = _num((loc or {}).get("lng"))
         if lat is None or lon is None or (lat == 0 and lon == 0):
