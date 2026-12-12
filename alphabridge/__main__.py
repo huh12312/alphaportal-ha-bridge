@@ -23,12 +23,14 @@ from .web import Transient
 
 SEED_HELP = """\
 To get a refresh token:
-  1. In a desktop browser, sign in at https://alphaportal.app
+  1. In a private/incognito window, sign in at https://alphaportal.app
   2. Open DevTools (F12) -> Console, and run:
        copy(JSON.parse(localStorage.user).User.RefreshToken)
      (Chrome may ask you to type "allow pasting" first.)
-  3. Paste below. Then close that tab and don't use AlphaPortal in that browser
-     again - this bridge now owns that sign-in. The phone app is unaffected.
+  3. Paste below (input is hidden). Then close that window without logging
+     out - this bridge now owns that sign-in. The phone app is unaffected.
+On a phone or tablet: see "Step 1b" in the README for a bookmarklet.
+https://github.com/huh12312/alphaportal-ha-bridge#signing-in-one-time
 """
 
 

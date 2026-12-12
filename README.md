@@ -23,6 +23,7 @@ Python process on the slim Python base image, built for `linux/amd64` and
 
 - [Requirements](#requirements)
 - [Quick start (Docker Hub image)](#quick-start-docker-hub-image)
+- [Adding it to an existing compose stack](#adding-it-to-an-existing-compose-stack)
 - [Building it yourself instead](#building-it-yourself-instead)
 - [Signing in (one time)](#signing-in-one-time)
 - [In Home Assistant](#in-home-assistant)
@@ -83,8 +84,8 @@ Then:
 
 ```bash
 docker compose pull
-docker compose run --rm busroute seed     # one time - see "Signing in" below
-docker compose run --rm busroute check    # today's runs (add `monday` etc. for another day)
+docker compose run --rm --no-deps busroute seed    # one time: see "Signing in" below
+docker compose run --rm --no-deps busroute check   # today's runs (or: check monday)
 docker compose up -d
 docker compose logs -f busroute
 ```
@@ -101,6 +102,41 @@ kept on the `busroute-data` volume.
 Image tags: `latest` follows the main branch, `1.2.3` / `1.2` are releases,
 and `sha-abc1234` is a specific commit.
 
+## Adding it to an existing compose stack
+
+If your broker already lives in a compose file (Mosquitto next to TeslaMate,
+Zigbee2MQTT and so on), you can add the bridge as one more service there:
+
+```yaml
+services:
+  # ...your existing services, including the broker (here called `mqtt`)...
+
+  busroute:
+    image: masterhuh/alphaportal-ha-bridge:latest
+    restart: always
+    depends_on:
+      - mqtt
+    environment:
+      - TZ=America/New_York
+      - MQTT_HOST=mqtt               # the broker's service name in this file
+      - MQTT_PORT=1883
+      - MQTT_USER=${MQTT_USER}       # reuse the variables your stack already has
+      - MQTT_PASS=${MQTT_PASS}
+    volumes:
+      - busroute-data:/data
+    networks:
+      - <a network the broker is also on>
+
+volumes:
+  # ...your existing volumes...
+  busroute-data:                     # must be declared here, or compose errors with
+                                     # "refers to undefined volume busroute-data"
+```
+
+Then use the same `-f` / `-p` options as for the rest of that stack. See
+[Step 2](#step-2-seed-the-token-on-the-server), and pass `--no-deps` to
+`run` so it doesn't try to start a second copy of the broker.
+
 ## Building it yourself instead
 
 If you'd rather not pull a prebuilt image:
@@ -110,7 +146,7 @@ git clone https://github.com/huh12312/alphaportal-ha-bridge.git
 cd alphaportal-ha-bridge
 cp .env.example .env              # fill in MQTT_USER / MQTT_PASS (and MQTT_HOST)
 docker compose -f docker-compose.yml -f docker-compose.build.yml build
-docker compose -f docker-compose.yml -f docker-compose.build.yml run --rm busroute seed
+docker compose -f docker-compose.yml -f docker-compose.build.yml run --rm --no-deps busroute seed
 docker compose -f docker-compose.yml -f docker-compose.build.yml up -d
 ```
 
@@ -122,40 +158,156 @@ can switch between the two later without signing in again.
 
 AlphaPortal's password login needs a Google reCAPTCHA, so no script can do
 it, and this project never asks for your password. Instead, you sign in once
-in a browser and give the container that session's **refresh token**.
+in a browser, copy that session's **refresh token**, and give it to the
+container with the `seed` command.
 
 AlphaPortal sessions last 30 days, and each renewal returns a fresh 30-day
 token. The container renews every few hours, so the session never lapses
 while it's running. The current token is stored in `/data/session.json` on
-the volume, with file mode 600.
+the `busroute-data` volume, with file mode 600. It isn't in your compose file
+or `.env`, and it shouldn't be: once the container renews it, a copy saved
+anywhere else stops working.
 
-1. In a desktop browser, open a **private/incognito window** and sign in at
-   <https://alphaportal.app>.
-2. Press **F12 → Console** and run the command below. Chrome may first ask
-   you to type `allow pasting`.
+There are three steps: **get the token** in a browser (desktop, or phone or
+tablet), **seed it** on the server, then **close the browser tab**.
+
+**Use a private/incognito window.** Every sign-in is its own session, and
+each renewal replaces that session's token. If the container and a browser
+shared one session, one of them would end up holding an already-used token.
+A private window gives the container a session nothing else uses. **Don't
+click Log out** in it, because that can end the session on AlphaPortal's
+side; just close it. The phone app has its own sign-in and isn't affected.
+
+### Step 1a: get the token on a desktop browser
+
+1. Open a **private/incognito window** and sign in at
+   <https://alphaportal.app>. Wait for the app to load.
+2. Press **F12** and open the **Console** tab (on a Mac:
+   <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>J</kbd> in Chrome, Brave or Edge).
+3. Paste this and press Enter. Chrome-based browsers may first ask you to
+   type `allow pasting`.
 
    ```js
    copy(JSON.parse(localStorage.user).User.RefreshToken)
    ```
 
-3. On the server, run `docker compose run --rm busroute seed` and paste when
-   prompted. The input is hidden. It checks the token with AlphaPortal
-   straight away.
-4. **Close the private window. Don't click Log out**, because that can end
-   the session on AlphaPortal's side.
+   Nothing is printed. The token is now on your clipboard.
+4. Leave the window open until step 2 succeeds.
 
-Why a private window: every sign-in is its own session, and each refresh
-replaces that session's token. If the container and a browser shared one
-session, one of them would end up holding an already-used token. A session
-only the container uses avoids that. The phone app has its own sign-in and
-isn't affected.
+### Step 1b: get the token on a phone or tablet
 
-The whole `localStorage.user` value is accepted too. To seed without a
-prompt: `docker compose run --rm -T busroute seed < token.txt`.
+Mobile browsers have no console, so use a one-line JavaScript bookmark
+(a bookmarklet) that shows the token in a box you can copy from. This works
+in Brave and Chrome on Android, and in Brave on iPad.
 
-If you ever need to sign in again, for example after the container was off
-for more than 30 days, run `seed` again. A running container picks up the new
-token within 30 seconds.
+1. **Make the bookmark (one time).** Bookmark any page, then edit the
+   bookmark: name it `Get token` and replace its URL with this whole line:
+
+   ```text
+   javascript:(function(){try{prompt('AlphaPortal refresh token - copy it:',JSON.parse(localStorage.user).User.RefreshToken)}catch(e){alert('Sign in at alphaportal.app in this tab first')}})()
+   ```
+
+2. Open a **new private tab** and sign in at <https://alphaportal.app>. Wait
+   for the app to load.
+3. **Run the bookmark in that same tab:**
+   - **Android:** tap the address bar, type `Get token`, and tap the bookmark
+     when it appears in the suggestions.
+   - **iPad/iPhone:** open the bookmarks menu and tap **Get token**.
+4. A box appears with the token already filled in. Tap in it, choose
+   **Select all**, then **Copy**, then tap **Cancel**.
+5. Leave the tab open until step 2 succeeds.
+
+If tapping the bookmark does nothing (some browser versions block
+bookmarklets), type it into the address bar instead. Browsers strip
+`javascript:` from pasted text, so in the AlphaPortal tab **type**
+`javascript:` by hand, paste the rest of the line after it (starting at
+`(function(){`), and tap Go.
+
+To get from a tablet to the server, use an SSH app. Termius is free on
+Android and iPad, and JuiceSSH and Blink Shell also work.
+
+### Step 2: seed the token on the server
+
+From the folder with your compose file:
+
+```bash
+docker compose pull busroute
+docker compose run --rm --no-deps busroute seed
+```
+
+It prints short instructions and waits at:
+
+```text
+Refresh token (hidden):
+```
+
+**Paste the token and press Enter.** Nothing appears as you paste, because
+the input is hidden like a password. To paste:
+
+| Terminal | Paste with |
+| --- | --- |
+| Linux terminal | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> |
+| macOS Terminal / iTerm | <kbd>Cmd</kbd>+<kbd>V</kbd> |
+| Windows Terminal / PowerShell | <kbd>Ctrl</kbd>+<kbd>V</kbd> or right-click |
+| PuTTY | right-click |
+| Termius / JuiceSSH (tablet) | long-press → **Paste** |
+
+It worked if you see:
+
+```text
+Signed in. Without any activity this sign-in would last until 2027-01-11 14:59; ...
+```
+
+Now close the private browser window or tab, without logging out. Then
+confirm:
+
+```bash
+docker compose run --rm --no-deps busroute check          # Sign-in OK + today's runs
+docker compose run --rm --no-deps busroute check monday   # runs for another weekday
+docker compose up -d busroute
+docker compose logs --tail 20 busroute
+```
+
+If the container was already running, it notices the new sign-in within 30
+seconds (`Found a new sign-in on disk; resuming`), so you don't need to
+restart it.
+
+**If pasting into the hidden prompt doesn't work**, use a temporary file:
+
+```bash
+nano token.txt                                          # paste, Ctrl+O, Enter, Ctrl+X
+docker compose run --rm --no-deps -T busroute seed < token.txt
+shred -u token.txt
+```
+
+`seed` also accepts the whole `localStorage.user` value instead of just the
+token.
+
+**If your compose file isn't named `docker-compose.yml`, or you use `-p`**
+(common when it shares a stack with other services), every command needs
+the same `-f` and `-p` as your normal `up`, with the options **before** the
+subcommand:
+
+```bash
+docker compose -f my-stack.yml -p mystack run --rm --no-deps busroute seed
+```
+
+Or set them once for the shell session and keep using the short commands:
+
+```bash
+export COMPOSE_FILE=my-stack.yml
+export COMPOSE_PROJECT_NAME=mystack
+docker compose run --rm --no-deps busroute seed
+```
+
+**Signing in again** (for example after the container was off for more than
+30 days, or if HA's `binary_sensor.alphaportal_bridge_sign_in` shows
+**Problem**): repeat steps 1 and 2. You don't need to touch the compose file
+or restart anything.
+
+**Keep the token private.** It's a 30-day key to your AlphaPortal account.
+Don't paste it into notes, chats or issues. After a successful `seed`, the
+bridge replaces it and the copy you made stops working.
 
 ## In Home Assistant
 
@@ -225,6 +377,25 @@ order AlphaPortal lists them.
 - **Status says `AlphaPortal sign-in needed`:** the refresh token was
   rejected or expired, for example because the container was off for more
   than 30 days or the same session was used in a browser. Run `seed` again.
+- **`no configuration file provided: not found`:** you're not in the
+  folder with the compose file, or it has a different name. Add
+  `-f yourfile.yml`, or set `COMPOSE_FILE`.
+- **`unknown flag: --rm` or `unknown shorthand flag: 'f'`:** the options are
+  in the wrong order. Compose options (`-f`, `-p`) go before `run`, and `run`
+  options (`--rm`, `--no-deps`, `-T`) go after it:
+  `docker compose -f x.yml -p name run --rm --no-deps busroute seed`.
+- **`Bind for 0.0.0.0:1883 failed: port is already allocated`** while
+  seeding: compose is treating the command as a different project, so it
+  tried to start a second broker. Use the same `-p` (or
+  `COMPOSE_PROJECT_NAME`) as your running stack, and add `--no-deps`. The
+  failed attempt leaves containers, volumes and networks named after your
+  folder (`<folder>-mqtt-1`, `<folder>_busroute-data`, ...). List them with
+  `docker ps -a`, `docker volume ls` and `docker network ls`, and remove only
+  those leftovers.
+- **`seed` says `AlphaPortal refused the refresh`:** the token was already
+  used or has expired, for example because you logged out or the browser
+  renewed it first. Sign in again in a fresh private window and copy a new
+  one.
 - **Status says `AlphaPortal unreachable`:** a network problem, or AlphaRoute
   is down. The bridge retries with backoff of up to 5 minutes. This doesn't
   count as a sign-in problem.
