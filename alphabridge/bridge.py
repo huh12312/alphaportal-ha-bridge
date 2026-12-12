@@ -205,6 +205,9 @@ class Bridge:
             reported = at_seconds(now, t)
             if reported > now + timedelta(hours=1):
                 reported -= timedelta(days=1)
+            # The operator's clock runs ~40 s ahead of ours in captured data;
+            # don't show a position as reported in the future.
+            reported = min(reported, now)
         age = (now - reported).total_seconds()
         stale = age > STALE_AFTER
         if not live_recent:

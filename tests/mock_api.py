@@ -42,6 +42,7 @@ class State:
         self.refresh_calls = 0
         self.location_calls = 0
         self.location_available = True
+        self.clock_skew = 0          # seconds the "operator" clock runs ahead
         self.substitute = False
         # AM student-stop time is `am_offset` seconds from now (so we're inside its window).
         now = self.clock()
@@ -104,7 +105,8 @@ class State:
         sec = now.hour * 3600 + now.minute * 60 + now.second
         # 2 km north of the stop, closing in 100 m per poll
         km = max(0.0, 2.0 - 0.1 * n)
-        return {"index": None, "lat": STOP[0] + km / 111.0, "lng": STOP[1], "time": sec,
+        return {"index": None, "lat": STOP[0] + km / 111.0, "lng": STOP[1],
+                "time": sec + self.clock_skew,
                 "speed": "32.00", "vehicleOriginalID": "SUB1" if self.substitute else "A12",
                 "vehicleId": 1099 if self.substitute else 1001, "driverName": None}
 

@@ -289,6 +289,33 @@ class BridgeTests(Base):
         self.assertEqual(mq.published["busroute/session/problem"], "OFF")
         self.assertTrue(mq.published["busroute/school_bus/status"].startswith("Tracking"))
 
+    def test_poll_only_bus(self):
+        """The afternoon bus never published on the live feed; polling alone must work."""
+        self.cfg = replace(self.cfg, vendor_mqtt=False)
+        bridge, mq = self.make()
+        for _ in range(3):
+            bridge.step()
+        attrs = mq.json("busroute/school_bus/attributes")
+        self.assertEqual(attrs["source"], "poll")
+        self.assertEqual(attrs["gps_accuracy"], 30)
+        self.assertTrue(mq.published["busroute/school_bus/status"].startswith("Tracking"))
+        self.assertLess(float(mq.published["busroute/school_bus/distance"]), 1.8)
+
+    def test_operator_clock_ahead_is_not_future(self):
+        self.state.clock_skew = 45       # as seen in real captures (35-49 s ahead)
+        bridge, mq = self.make()
+        bridge.step()
+        self.assertEqual(mq.published["busroute/school_bus/last_position"],
+                         MORNING.isoformat(timespec="seconds"))
+        self.assertFalse(mq.json("busroute/school_bus/attributes")["stale"])
+
+    def test_old_fix_is_stale(self):
+        self.state.clock_skew = -15 * 60  # bus stopped reporting 15 min ago
+        bridge, mq = self.make()
+        bridge.step()
+        self.assertTrue(mq.json("busroute/school_bus/attributes")["stale"])
+        self.assertIn("No signal from AM bus", mq.published["busroute/school_bus/status"])
+
     def test_live_fix_preferred_over_poll(self):
         bridge, mq = self.make()
         bridge.step()
