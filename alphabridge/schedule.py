@@ -53,6 +53,9 @@ class Run:
     plan_end: int
     actual_start: int | None
     actual_end: int | None
+    polyline: str | None = None     # planned path (encoded), passes the student's stop
+    run_start: int | None = None    # when the run is timetabled to begin
+    stop_id: str | None = None
 
     @property
     def label(self) -> str:
@@ -102,12 +105,20 @@ def _build(block: dict, shift: int) -> Run | None:
         or holder.get("vehicleName") or holder.get("itineraryOriginalId")
 
     s_stop, e_stop = _stop(start), _stop(end)
+    path = student.get("polyLine") or next(
+        (s.get("polyLine") for s in raws if s.get("polyLine")), None)
+    run_start = _int(student.get("runStartTime"))
+    if run_start is None:
+        run_start = next((_int(s.get("runStartTime")) for s in raws
+                          if _int(s.get("runStartTime")) is not None), None)
     return Run(shift=shift, vehicle_id=vehicle_id,
                vehicle_name=str(vehicle_name) if vehicle_name else None,
                run_id=str(holder["runId"]) if holder.get("runId") is not None else None,
                stop=_stop(student), school=_stop(school) if school else None,
                plan_start=s_stop.time, plan_end=e_stop.time,
-               actual_start=s_stop.actual, actual_end=e_stop.actual)
+               actual_start=s_stop.actual, actual_end=e_stop.actual,
+               polyline=path if isinstance(path, str) else None, run_start=run_start,
+               stop_id=str(student["busStopId"]) if student.get("busStopId") is not None else None)
 
 
 def js_weekday(day: datetime) -> int:

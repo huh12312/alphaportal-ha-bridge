@@ -28,6 +28,7 @@ Python process on the slim Python base image, built for `linux/amd64` and
 - [Signing in (one time)](#signing-in-one-time)
 - [In Home Assistant](#in-home-assistant)
 - [Settings](#settings)
+- [Arrival estimate](#arrival-estimate)
 - [How it works](#how-it-works)
 - [Troubleshooting](#troubleshooting)
 - [Development](#development)
@@ -317,6 +318,8 @@ devices **School bus** and **AlphaPortal bridge**:
 | Entity | What it is |
 | --- | --- |
 | `device_tracker.school_bus` | Bus GPS position. Its state is the zone it's in (`home`, `not_home`, …). Attributes: `vehicle`, `shift`, `source` (`live` = 5-second feed, `poll` = every minute), `stale` |
+| `sensor.school_bus_eta_at_stop` | **Estimated arrival at your stop**, from how far along its route the bus is (see [Arrival estimate](#arrival-estimate)). Attributes: `method`, `on_route`, `route_km_to_stop`, `learned_runs`, `timetable` |
+| `sensor.school_bus_minutes_to_stop` | The same as minutes from now; `0` once the bus has reached the stop, empty outside a run |
 | `sensor.school_bus_distance_to_stop` | Straight-line distance to your child's stop. HA converts it to miles if you use US units |
 | `sensor.school_bus_scheduled_stop_time` | Today's planned time at the stop for the current or next run. Attributes list today's runs and the tracking window |
 | `sensor.school_bus_status` | e.g. `Tracking AM bus A12`, `Waiting for PM bus P34`, `Next: PM bus P34 at 16:45`, `AlphaPortal sign-in needed` |
@@ -330,9 +333,10 @@ Ready-made examples are in [`homeassistant/`](homeassistant/):
 
 - [`dashboard-card.yaml`](homeassistant/dashboard-card.yaml): a map with the
   bus's trail, plus a details panel
-- [`automations.yaml`](homeassistant/automations.yaml): a "bus within 1 mile"
-  phone alert and a "sign-in needs renewing" alert. Change
-  `notify.mobile_app_YOUR_PHONE` to your phone's notify action.
+- [`automations.yaml`](homeassistant/automations.yaml): a "bus is 5 minutes
+  away" phone alert, a distance-based alternative, and a "sign-in needs
+  renewing" alert. Change `notify.mobile_app_YOUR_PHONE` to your phone's
+  notify action.
 
 More than one student on the account gives "School bus 2", and so on, in the
 order AlphaPortal lists them.
@@ -352,6 +356,36 @@ order AlphaPortal lists them.
 | `KEEPALIVE_HOURS` | `6` | how often to renew the sign-in when idle |
 | `BASE_TOPIC` | `busroute` | MQTT topic prefix |
 | `HA_DISCOVERY_PREFIX` | `homeassistant` | |
+
+## Arrival estimate
+
+AlphaPortal includes each run's planned path, a line along the streets
+passing your stop. During a run the bridge works out how far along that path
+the bus has got, then estimates the rest:
+
+- **Pace:** the remaining distance along the route, at a blend of the bus's
+  pace over the last 5 minutes and the timetable's pace for the run. A slow
+  patch (traffic, a long stop, a detour) never pushes the estimate *later*
+  than the timetable pace would. Being told too late is the costly mistake,
+  so this errs early.
+- **Learned:** after every run the bridge records how long the bus took from
+  each point on the route to your stop, keeping the last 15 runs in
+  `/data/eta_history.json`. Once it has some, the estimate averages the pace
+  estimate with the median of those past runs. Before the bus is on its
+  route, it shows the typical past arrival time instead of the timetable.
+
+The `method` attribute says which was used: `timetable`, `typical`, `live`,
+`live+learned` or `arrived`. Matching only moves forward along the route, so
+loops, out-and-back streets, detours and stretches driven in a different
+order don't throw it off. If the route is re-planned, older learned runs for
+the old path are ignored automatically.
+
+In a backtest on recorded runs from one route, the printed timetable was off
+by 8–16 minutes (the morning bus was routinely early). Within the last 10
+minutes, the estimate was typically within 1–2 minutes on a short morning
+route. On a long afternoon route with highway stretches it was off by up to
+about 9 minutes before it had learned any runs; that should shrink after a
+few school days.
 
 ## How it works
 

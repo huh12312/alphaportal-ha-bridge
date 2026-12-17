@@ -7,6 +7,34 @@
 # Distances are in your Home Assistant unit system: if HA is set to US
 # customary units, sensor.school_bus_distance_to_stop reads in miles.
 
+- alias: "School bus - 5 minutes away"
+  description: "Heads-up from the arrival estimate (see sensor.school_bus_eta_at_stop)."
+  mode: single
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.school_bus_minutes_to_stop
+      below: 6          # i.e. 5 minutes or less
+  conditions:
+    - condition: state
+      entity_id: binary_sensor.school_bus_tracking
+      state: "on"
+    # only once the bus is actually on its route (not a timetable guess)
+    - condition: template
+      value_template: "{{ state_attr('sensor.school_bus_eta_at_stop', 'on_route') }}"
+  actions:
+    - action: notify.mobile_app_YOUR_PHONE
+      data:
+        title: "🚌 Bus in {{ states('sensor.school_bus_minutes_to_stop') }} min"
+        message: >-
+          {{ state_attr('sensor.school_bus_eta_at_stop', 'shift') }} bus
+          {{ state_attr('device_tracker.school_bus', 'vehicle') }} should reach the stop at
+          {{ as_timestamp(states('sensor.school_bus_eta_at_stop')) | timestamp_custom('%-I:%M %p') }}
+          ({{ state_attr('sensor.school_bus_eta_at_stop', 'route_km_to_stop') }} km to go along the route).
+        data:
+          tag: school-bus           # replaces the previous notification
+          url: /lovelace/0          # tap to open your dashboard
+
+# Alternative: by straight-line distance instead of time.
 - alias: "School bus - approaching the stop"
   description: "Heads-up when the bus gets within range of the student's stop."
   mode: single

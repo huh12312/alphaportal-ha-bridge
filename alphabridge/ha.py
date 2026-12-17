@@ -6,6 +6,8 @@ Entities appear in HA automatically (no YAML). Per bus ("slot"):
   sensor.<slot>_speed                   km/h (HA converts to mph if you use imperial)
   sensor.<slot>_last_position           when the position was reported
   sensor.<slot>_scheduled_stop_time     today's planned time at the student's stop
+  sensor.<slot>_eta_at_stop             estimated arrival at the stop (learns from past runs)
+  sensor.<slot>_minutes_to_stop         the same, as minutes from now
   sensor.<slot>_status                  tracking / waiting / idle / sign-in expired
   binary_sensor.<slot>_tracking         on while a run window is open
 Bridge-wide:
@@ -162,6 +164,13 @@ class HomeAssistant:
         self._config("sensor", slot, "stop_time", {
             "name": "Scheduled stop time", "state_topic": f"{t}/stop_time",
             "device_class": "timestamp", "json_attributes_topic": f"{t}/run"})
+        self._config("sensor", slot, "eta", {
+            "name": "ETA at stop", "state_topic": f"{t}/eta", "device_class": "timestamp",
+            "json_attributes_topic": f"{t}/eta_attributes", "icon": "mdi:bus-clock"})
+        self._config("sensor", slot, "minutes_to_stop", {
+            "name": "Minutes to stop", "state_topic": f"{t}/minutes",
+            "unit_of_measurement": "min", "state_class": "measurement",
+            "icon": "mdi:timer-sand"})
         self._config("sensor", slot, "status", {
             "name": "Status", "state_topic": f"{t}/status", "icon": "mdi:bus-clock"})
         self._config("binary_sensor", slot, "tracking", {
@@ -190,6 +199,12 @@ class HomeAssistant:
         t = f"{self.base}/{slot}"
         self._pub(f"{t}/status", text[:250])
         self._pub(f"{t}/tracking", "ON" if tracking else "OFF")
+
+    def eta(self, slot: str, eta: datetime | None, minutes: int | None, info: dict) -> None:
+        t = f"{self.base}/{slot}"
+        self._pub(f"{t}/eta", iso(eta))
+        self._pub(f"{t}/minutes", "None" if minutes is None else str(minutes))
+        self._pub(f"{t}/eta_attributes", info)
 
     def run(self, slot: str, stop_time: datetime | None, info: dict) -> None:
         t = f"{self.base}/{slot}"

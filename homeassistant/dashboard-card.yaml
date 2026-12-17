@@ -11,6 +11,9 @@ cards:
   - type: entities
     entities:
       - entity: sensor.school_bus_status
+      - entity: sensor.school_bus_minutes_to_stop
+      - entity: sensor.school_bus_eta_at_stop
+        format: time
       - entity: sensor.school_bus_distance_to_stop
       - entity: sensor.school_bus_scheduled_stop_time
         format: time

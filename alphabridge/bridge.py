@@ -7,11 +7,14 @@ Every minute during a run window (and once a minute otherwise, cheaply):
      the same once-a-minute REST call the web app makes - and publish it
   4. keep the vendor's 5-second live feed subscribed to the active buses;
      when it delivers, its fixes take precedence over the REST poll
+  5. estimate arrival at the student's stop from progress along the planned
+     route (see eta.py), and record each arrival so later estimates improve
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from dataclasses import dataclass, field
@@ -19,6 +22,7 @@ from datetime import datetime, timedelta
 
 from .api import AlphaPortal, ApiError
 from .config import Config
+from .eta import History, Progress, Route, estimate
 from .ha import HomeAssistant
 from .schedule import (Run, active_run, at_seconds, haversine_m, js_weekday, next_run,
                        runs_for_day, seconds_of_day, _int, _num)
@@ -42,6 +46,9 @@ class Slot:
     vehicle_name: str | None = None
     last_live: float | None = None      # monotonic time of last live-feed fix
     run_sig: tuple | None = None
+    progress: Progress | None = None    # progress along today's active run
+    progress_id: tuple | None = None
+    arrival_logged: bool = False
 
 
 class Bridge:
@@ -59,6 +66,8 @@ class Bridge:
         self.lock = threading.Lock()
         self.vendor = vendor_cls(cfg, self._on_live_fix) if cfg.vendor_mqtt else None
         self.stop_event = threading.Event()
+        self.history = History(cfg.state_dir / "eta_history.json")
+        self._routes: dict[tuple, Route | None] = {}
 
     # -- lifecycle ---------------------------------------------------------------
     def run(self) -> None:
@@ -182,6 +191,7 @@ class Bridge:
             text = (f"Next: {nxt.label} bus {nxt.vehicle_name or '?'} at "
                     f"{at_seconds(now, nxt.stop.time):%H:%M}") if nxt else "No more runs today"
             self.ha.status(slot.key, text, False)
+            self._publish_eta(slot, nxt, now, active=False)
             return False
 
         loc = self.api.location(slot.student_id, run.shift)
@@ -192,6 +202,7 @@ class Bridge:
         if lat is None or lon is None or (lat == 0 and lon == 0):
             if not live_recent:
                 self.ha.status(slot.key, f"Waiting for {run.label} bus {run.vehicle_name or ''}".strip(), True)
+                self._publish_eta(slot, run, now, active=True)
             return True
 
         # The REST payload names the bus actually reporting (it can be a substitute).
@@ -215,7 +226,11 @@ class Bridge:
             self._publish_fix(slot, run, lat, lon, _num(loc.get("speed")), reported,
                               "poll", stale, accuracy=30)
         name = slot.vehicle_name or ""
-        if live_recent or not stale:
+        arrived = slot.progress.arrived_at if slot.progress else None
+        if arrived is not None:
+            when = datetime.fromtimestamp(arrived, self.cfg.tz)
+            text = f"{run.label} bus {name} reached the stop at {when:%-I:%M %p}"
+        elif live_recent or not stale:
             text = f"Tracking {run.label} bus {name}".strip()
         else:
             text = f"No signal from {run.label} bus {name} for {int(age // 60)} min"
@@ -241,6 +256,81 @@ class Bridge:
         self.ha.position(slot.key, lat=lat, lon=lon, accuracy=accuracy, speed=speed,
                          distance_km=dist, reported=reported, source=source,
                          vehicle=slot.vehicle_name, shift=run.label, stale=stale)
+        if not stale:
+            now = self.clock()
+            with self.lock:
+                prog = self._progress_for(slot, run, now)
+                if prog is not None:
+                    prog.update(reported.timestamp(), lat, lon)
+            self._publish_eta(slot, run, now, active=True)
+
+    # -- arrival estimate -----------------------------------------------------------
+    def _route_for(self, run: Run) -> Route | None:
+        key = (run.polyline, run.stop.lat, run.stop.lon)
+        if key not in self._routes:
+            self._routes[key] = Route.from_polyline(run.polyline, run.stop.lat, run.stop.lon)
+        return self._routes[key]
+
+    def _progress_for(self, slot: Slot, run: Run, now: datetime) -> Progress | None:
+        """Today's progress tracker for this run (call with self.lock held)."""
+        ident = (now.date(), run.shift, run.run_id, run.polyline)
+        if slot.progress_id != ident:
+            route = self._route_for(run)
+            slot.progress = Progress(route) if route else None
+            slot.progress_id, slot.arrival_logged = ident, False
+        return slot.progress
+
+    @staticmethod
+    def _history_key(run: Run) -> str:
+        return f"{run.label}:{run.stop_id or run.stop.name}"
+
+    def _publish_eta(self, slot: Slot, run: Run | None, now: datetime, active: bool) -> None:
+        if run is None:
+            self.ha.eta(slot.key, None, None, {"method": None})
+            return
+        key = self._history_key(run)
+        midnight = at_seconds(now, 0)
+        with self.lock:
+            prog = self._progress_for(slot, run, now) if active else None
+            route = prog.route if prog else self._route_for(run)
+            learned = None
+            if prog is not None and prog.along is not None:
+                learned = self.history.remaining_at(key, route, prog.along)
+            typical = self.history.typical_arrival(key, route)
+            pace = None
+            if route is not None and run.run_start is not None and run.stop.time > run.run_start:
+                pace = route.stop_m / (run.stop.time - run.run_start)
+            est = estimate(prog, now.timestamp(),
+                           timetable_eta=at_seconds(now, run.stop.time).timestamp(),
+                           timetable_pace=pace, learned_remaining=learned,
+                           typical_eta=(midnight + timedelta(seconds=typical)).timestamp()
+                           if typical is not None else None)
+            newly_arrived = (prog is not None and prog.arrived_at is not None
+                             and not slot.arrival_logged)
+            if newly_arrived:
+                slot.arrival_logged = True
+                arrival = datetime.fromtimestamp(prog.arrived_at, self.cfg.tz)
+                self.history.record(key, now.date().isoformat(), prog,
+                                    seconds_of_day(arrival))
+            learned_runs = self.history.count(key, route)
+        if newly_arrived:
+            log.info("%s: %s bus reached the stop at %s (timetable %s)", slot.key, run.label,
+                     f"{arrival:%H:%M:%S}", f"{at_seconds(now, run.stop.time):%H:%M}")
+
+        eta_dt = datetime.fromtimestamp(est.eta, self.cfg.tz).replace(microsecond=0)
+        minutes = None
+        if active:
+            minutes = 0 if est.method == "arrived" else max(
+                0, math.ceil((est.eta - now.timestamp()) / 60))
+        self.ha.eta(slot.key, eta_dt, minutes, {
+            "method": est.method,
+            "shift": run.label,
+            "on_route": est.on_route,
+            "route_km_to_stop": None if est.remaining_m is None else round(est.remaining_m / 1000, 2),
+            "timetable": at_seconds(now, run.stop.time).isoformat(),
+            "learned_runs": learned_runs,
+            "route_known": route is not None,
+        })
 
     def _publish_run(self, slot: Slot, now: datetime, sec: int) -> None:
         shown = slot.active or next_run(slot.runs, sec, self.pre) or (slot.runs[-1] if slot.runs else None)
